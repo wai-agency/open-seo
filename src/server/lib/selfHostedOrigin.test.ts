@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screenSelfHostedOrigin } from "@/server/lib/selfHostedOrigin";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screenSelfHostedOrigin, allowedInternalOrigin } from "@/server/lib/selfHostedOrigin";
 import { SelfHostedAddressRejectedError } from "@/server/lib/analyticsApiErrors";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
@@ -87,5 +87,47 @@ describe("screenSelfHostedOrigin", () => {
         screenSelfHostedOrigin("https://posthog.example.com", "PostHog"),
       ).rejects.toBeInstanceOf(SelfHostedAddressRejectedError);
     });
+  });
+});
+
+const INTERNAL = "http://umami:3000";
+
+describe("allowedInternalOrigin", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("returns the allowlisted origin on an exact match", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_ORIGINS", INTERNAL);
+    await expect(allowedInternalOrigin(INTERNAL, "Umami")).resolves.toBe(INTERNAL);
+    await expect(allowedInternalOrigin(`${INTERNAL}/`, "Umami")).resolves.toBe(INTERNAL);
+  });
+
+  it("supports a comma-separated allowlist", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_ORIGINS", `${INTERNAL},http://umami-2:3000`);
+    await expect(allowedInternalOrigin("http://umami-2:3000", "Umami")).resolves.toBe("http://umami-2:3000");
+  });
+
+  it("rejects anything that is not an exact allowlist entry", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_ORIGINS", INTERNAL);
+    await expect(allowedInternalOrigin(`${INTERNAL}/x`, "Umami")).resolves.toBeNull();
+    await expect(allowedInternalOrigin("http://umami.evil.example", "Umami")).resolves.toBeNull();
+    await expect(allowedInternalOrigin("http://umami:3000@evil.example", "Umami")).resolves.toBeNull();
+    await expect(allowedInternalOrigin(INTERNAL, "Plausible")).resolves.toBeNull();
+  });
+});
+
+describe("screenSelfHostedOrigin allowlist", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("returns the allowlisted internal origin even in the Docker edition", async () => {
+    vi.stubEnv("UMAMI_INTERNAL_ORIGINS", INTERNAL);
+    vi.stubEnv("CRAWL_GATEWAY_URL", "http://crawl-gateway:8090");
+    await expect(screenSelfHostedOrigin(INTERNAL, "Umami")).resolves.toBe(INTERNAL);
+  });
+
+  it("still refuses arbitrary internal origins when CRAWL_GATEWAY_URL is set", async () => {
+    vi.stubEnv("CRAWL_GATEWAY_URL", "http://crawl-gateway:8090");
+    await expect(screenSelfHostedOrigin("http://192.168.1.1", "Umami")).rejects.toThrow();
+    await expect(screenSelfHostedOrigin("http://127.0.0.1:3000", "Umami")).rejects.toThrow();
+    await expect(screenSelfHostedOrigin(INTERNAL, "Umami")).rejects.toThrow();
   });
 });

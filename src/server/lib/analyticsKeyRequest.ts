@@ -34,6 +34,8 @@ export async function requestAnalyticsApi(input: {
   auth: AnalyticsKeyAuth;
   /** The URL is on the provider's fixed cloud origin. */
   cloud: boolean;
+  /** The URL is on an operator allowlisted internal origin (trusted network). */
+  internal?: boolean;
   url: string;
   method?: "GET" | "POST";
   body?: unknown;
@@ -43,7 +45,9 @@ export async function requestAnalyticsApi(input: {
   let send: (url: string, init: RequestInit) => Promise<Response>;
   if ("apiKey" in input.auth) {
     headers.set("Authorization", `Bearer ${input.auth.apiKey}`);
-    send = input.cloud ? fetch : publicFetch;
+    // Internal allowlisted origins are fetched directly on the trusted Docker
+    // network; everything else keeps the SSRF screen (publicFetch / gateway).
+    send = input.cloud || input.internal ? fetch : publicFetch;
   } else {
     send = input.auth.gatewayFetch;
   }
